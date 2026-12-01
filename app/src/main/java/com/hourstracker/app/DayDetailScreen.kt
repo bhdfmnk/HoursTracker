@@ -35,7 +35,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.time.LocalDate
 
-private enum class DayDialog { Start, End, Break, Multiplier }
+private enum class DayDialog { Start, End, Break, Multiplier, Type }
 
 @Composable
 fun DayDetailScreen(vm: TrackerViewModel, date: LocalDate, onBack: () -> Unit) {
@@ -101,7 +101,7 @@ fun DayDetailScreen(vm: TrackerViewModel, date: LocalDate, onBack: () -> Unit) {
                     modifier = Modifier
                         .clickable(role = Role.Button) {
                             vm.update(date) { e ->
-                                e.copy(startMin = null, endMin = null, breakMin = 0, subtractBreak = true)
+                                e.copy(startMin = null, endMin = null, breakMin = 0, subtractBreak = true, type = DayType.Work)
                             }
                         }
                         .padding(horizontal = 8.dp, vertical = 6.dp)
@@ -110,72 +110,88 @@ fun DayDetailScreen(vm: TrackerViewModel, date: LocalDate, onBack: () -> Unit) {
         )
 
         GroupCard {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text(s.colStart, fontSize = 15.sp, color = scheme.onSurfaceVariant)
-                    Spacer(Modifier.height(6.dp))
-                    Pill(
-                        text = entry.startMin?.let { formatClock(it, settings.use12h) } ?: empty,
-                        onClick = { dialog = DayDialog.Start },
-                        modifier = Modifier.fillMaxWidth(),
-                        large = true
-                    )
-                }
-                Column(Modifier.weight(1f)) {
-                    Text(s.colEnd, fontSize = 15.sp, color = scheme.onSurfaceVariant)
-                    Spacer(Modifier.height(6.dp))
-                    Pill(
-                        text = entry.endMin?.let { formatClock(it, settings.use12h) } ?: empty,
-                        onClick = { dialog = DayDialog.End },
-                        modifier = Modifier.fillMaxWidth(),
-                        large = true
-                    )
-                }
-            }
-            RowDivider()
-            SettingRow(s.breakTime) {
+            SettingRow(s.dayType) {
                 Pill(
-                    text = if (entry.breakMin > 0) formatHm(entry.breakMin) else s.set,
-                    onClick = { dialog = DayDialog.Break }
+                    text = s.typeLabel(entry.type),
+                    onClick = { dialog = DayDialog.Type }
                 )
             }
             RowDivider()
-            SettingRow(s.subtractBreak) {
-                Switch(
-                    checked = entry.subtractBreak,
-                    onCheckedChange = { checked ->
-                        vm.update(date) { e -> e.copy(subtractBreak = checked) }
+            if (entry.countsAsWork) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(s.colStart, fontSize = 15.sp, color = scheme.onSurfaceVariant)
+                        Spacer(Modifier.height(6.dp))
+                        Pill(
+                            text = entry.startMin?.let { formatClock(it, settings.use12h) } ?: empty,
+                            onClick = { dialog = DayDialog.Start },
+                            modifier = Modifier.fillMaxWidth(),
+                            large = true
+                        )
                     }
-                )
-            }
-            RowDivider()
-            SettingRow(s.rateMultiplier, subtitle = multiplierNote) {
-                Pill(
-                    text = multiplierLabel(multiplier, s),
-                    onClick = { dialog = DayDialog.Multiplier }
-                )
-            }
-            RowDivider()
-            SettingRow(s.hoursWorked) {
+                    Column(Modifier.weight(1f)) {
+                        Text(s.colEnd, fontSize = 15.sp, color = scheme.onSurfaceVariant)
+                        Spacer(Modifier.height(6.dp))
+                        Pill(
+                            text = entry.endMin?.let { formatClock(it, settings.use12h) } ?: empty,
+                            onClick = { dialog = DayDialog.End },
+                            modifier = Modifier.fillMaxWidth(),
+                            large = true
+                        )
+                    }
+                }
+                RowDivider()
+                SettingRow(s.breakTime) {
+                    Pill(
+                        text = if (entry.breakMin > 0) formatHm(entry.breakMin) else s.set,
+                        onClick = { dialog = DayDialog.Break }
+                    )
+                }
+                RowDivider()
+                SettingRow(s.subtractBreak) {
+                    Switch(
+                        checked = entry.subtractBreak,
+                        onCheckedChange = { checked ->
+                            vm.update(date) { e -> e.copy(subtractBreak = checked) }
+                        }
+                    )
+                }
+                RowDivider()
+                SettingRow(s.rateMultiplier, subtitle = multiplierNote) {
+                    Pill(
+                        text = multiplierLabel(multiplier, s),
+                        onClick = { dialog = DayDialog.Multiplier }
+                    )
+                }
+                RowDivider()
+                SettingRow(s.hoursWorked) {
+                    Text(
+                        text = formatDuration(minutes, s),
+                        color = palette.payGreen,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 17.sp
+                    )
+                }
+                RowDivider()
+                SettingRow(s.earned) {
+                    Text(
+                        text = formatMoney(cents, settings.currency, s),
+                        color = palette.payGreen,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 17.sp
+                    )
+                }
+            } else {
                 Text(
-                    text = formatDuration(minutes, s),
-                    color = palette.payGreen,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 17.sp
-                )
-            }
-            RowDivider()
-            SettingRow(s.earned) {
-                Text(
-                    text = formatMoney(cents, settings.currency, s),
-                    color = palette.payGreen,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 17.sp
+                    text = s.offDayNote,
+                    color = dayTypeColor(entry.type),
+                    fontSize = 15.sp,
+                    modifier = Modifier.padding(16.dp)
                 )
             }
         }
@@ -236,6 +252,14 @@ fun DayDetailScreen(vm: TrackerViewModel, date: LocalDate, onBack: () -> Unit) {
             },
             onReset = {
                 vm.update(date) { e -> e.copy(breakMin = 0) }
+                dialog = null
+            },
+            onDismiss = { dialog = null }
+        )
+        DayDialog.Type -> DayTypeDialog(
+            current = entry.type,
+            onSelect = { type ->
+                vm.update(date) { e -> e.copy(type = type) }
                 dialog = null
             },
             onDismiss = { dialog = null }

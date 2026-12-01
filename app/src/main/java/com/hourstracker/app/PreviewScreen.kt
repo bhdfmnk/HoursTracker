@@ -57,14 +57,22 @@ fun PreviewScreen(vm: TrackerViewModel) {
                 )
                 Spacer(Modifier.height(12.dp))
                 HorizontalDivider(color = line)
-                PreviewRow(s.colDay, s.colStart, s.colEnd, s.colHours, s.colPay, true, scheme.onSurface)
+                PreviewRow(
+                    day = s.colDay, start = s.colStart, end = s.colEnd, hours = s.colHours, pay = s.colPay,
+                    bold = true, payColor = scheme.onSurface
+                )
                 HorizontalDivider(color = line)
                 Spacer(Modifier.height(4.dp))
 
                 week.days.forEachIndexed { i, day ->
                     val has = day.hasTimes
+                    val holiday = day.type == DayType.Holiday
                     PreviewRow(
-                        day = s.dayShort(day.date.dayOfWeek),
+                        day = s.dayShort(day.date.dayOfWeek) + if (holiday) "*" else "",
+                        dayColor = if (holiday) dayTypeColor(DayType.Holiday) else Color.Unspecified,
+                        // vacation / sick / day off: one coloured label instead of start and end
+                        label = if (day.countsAsWork) null else s.typeLabel(day.type),
+                        labelColor = dayTypeColor(day.type),
                         start = day.startMin?.let { formatClock(it, settings.use12h) } ?: "--",
                         end = day.endMin?.let { formatClock(it, settings.use12h) } ?: "--",
                         hours = if (has) formatDuration(week.dayMinutes[i], s) else "--",
@@ -90,6 +98,11 @@ fun PreviewScreen(vm: TrackerViewModel) {
                     SummaryRow(s.netPay + ":", formatMoney(week.netCents, settings.currency, s), palette.payGreen, true)
                 }
                 SummaryRow(s.daysWorked + ":", week.daysWorked.toString(), scheme.onSurface, false)
+
+                if (week.days.any { it.type == DayType.Holiday }) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(s.holidayFootnote, color = scheme.onSurfaceVariant, fontSize = 13.sp)
+                }
 
                 val notes = week.days.filter { it.note.isNotBlank() }
                 if (notes.isNotEmpty()) {
@@ -124,7 +137,10 @@ private fun PreviewRow(
     hours: String,
     pay: String,
     bold: Boolean,
-    payColor: Color
+    payColor: Color,
+    dayColor: Color = Color.Unspecified,
+    label: String? = null,
+    labelColor: Color = Color.Unspecified
 ) {
     val weight = if (bold) FontWeight.Bold else FontWeight.Normal
     Row(
@@ -133,9 +149,21 @@ private fun PreviewRow(
             .padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(day, Modifier.weight(0.12f), fontWeight = weight, fontSize = 14.sp, maxLines = 1)
-        Text(start, Modifier.weight(0.215f), fontWeight = weight, fontSize = 12.sp, textAlign = TextAlign.Center, maxLines = 1, softWrap = false)
-        Text(end, Modifier.weight(0.215f), fontWeight = weight, fontSize = 12.sp, textAlign = TextAlign.Center, maxLines = 1, softWrap = false)
+        Text(day, Modifier.weight(0.12f), color = dayColor, fontWeight = weight, fontSize = 14.sp, maxLines = 1)
+        if (label != null) {
+            Text(
+                text = label,
+                modifier = Modifier.weight(0.43f),
+                color = labelColor,
+                fontWeight = FontWeight.Bold,
+                fontSize = 13.sp,
+                textAlign = TextAlign.Center,
+                maxLines = 1
+            )
+        } else {
+            Text(start, Modifier.weight(0.215f), fontWeight = weight, fontSize = 12.sp, textAlign = TextAlign.Center, maxLines = 1, softWrap = false)
+            Text(end, Modifier.weight(0.215f), fontWeight = weight, fontSize = 12.sp, textAlign = TextAlign.Center, maxLines = 1, softWrap = false)
+        }
         Text(hours, Modifier.weight(0.21f), fontWeight = weight, fontSize = 13.sp, textAlign = TextAlign.End, maxLines = 1, softWrap = false)
         Text(
             text = pay,

@@ -90,19 +90,44 @@ fun FormScreen(vm: TrackerViewModel, onOpenDay: (LocalDate) -> Unit) {
                         .height(54.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    val holiday = day.type == DayType.Holiday
                     Cell(0.14f, onClick = { onOpenDay(day.date) }) {
-                        Text(
-                            text = s.dayShort(day.date.dayOfWeek),
-                            color = scheme.primary,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 16.sp
-                        )
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(
+                                text = s.dayShort(day.date.dayOfWeek),
+                                color = if (holiday) dayTypeColor(DayType.Holiday) else scheme.primary,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 16.sp
+                            )
+                            if (holiday) {
+                                Text(
+                                    text = s.typeLabel(DayType.Holiday),
+                                    color = dayTypeColor(DayType.Holiday),
+                                    fontSize = 10.sp,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
                     }
-                    Cell(0.215f, onClick = { dialog = FormDialog.Time(day.date, true) }) {
-                        TimeOrSet(day.startMin, settings.use12h)
-                    }
-                    Cell(0.215f, onClick = { dialog = FormDialog.Time(day.date, false) }) {
-                        TimeOrSet(day.endMin, settings.use12h)
+                    if (day.countsAsWork) {
+                        Cell(0.215f, onClick = { dialog = FormDialog.Time(day.date, true) }) {
+                            TimeOrSet(day.startMin, settings.use12h)
+                        }
+                        Cell(0.215f, onClick = { dialog = FormDialog.Time(day.date, false) }) {
+                            TimeOrSet(day.endMin, settings.use12h)
+                        }
+                    } else {
+                        // vacation / sick / day off: one coloured label over the start and end columns
+                        Cell(0.43f, onClick = { onOpenDay(day.date) }) {
+                            Text(
+                                text = s.typeLabel(day.type),
+                                color = dayTypeColor(day.type),
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 15.sp,
+                                maxLines = 1
+                            )
+                        }
                     }
                     Cell(0.215f) {
                         Text(

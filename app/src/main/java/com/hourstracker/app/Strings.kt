@@ -144,16 +144,14 @@ class Strings(val uk: Boolean) {
     val taxTitle = p("Tax Rate", "Податок")
     val taxLabel = p("Tax, % of pay", "Податок, % від оплати")
     val settingsNote = p(
-        "The hourly rate is saved on this device and applied to every day of every week. " +
-            "On Saturdays and Sundays it is multiplied by the weekend rate (1.5 by default); " +
-            "a single day can have its own multiplier. " +
-            "Weeks run from Monday to Sunday. If a shift ends earlier than it starts, " +
-            "it is counted as ending after midnight.",
-        "Погодинна ставка зберігається на пристрої й застосовується до кожного дня кожного тижня. " +
-            "У суботу й неділю вона множиться на коефіцієнт вихідних (за замовчуванням 1,5); " +
-            "для окремого дня можна задати свій коефіцієнт. " +
-            "Тиждень іде з понеділка по неділю. Якщо зміна закінчується раніше, ніж починається, " +
-            "вона рахується через північ."
+        "The hourly rate, weekend rate and tax belong to the selected job and apply to every day " +
+            "of every week. On Saturdays and Sundays the rate is multiplied by the weekend rate " +
+            "(1.5 by default); a single day can have its own multiplier. " +
+            "If a shift ends earlier than it starts, it is counted as ending after midnight.",
+        "Погодинна ставка, ставка на вихідних і податок належать вибраній роботі та застосовуються " +
+            "до кожного дня кожного тижня. У суботу й неділю ставка множиться на коефіцієнт вихідних " +
+            "(за замовчуванням 1,5); для окремого дня можна задати свій коефіцієнт. " +
+            "Якщо зміна закінчується раніше, ніж починається, вона рахується через північ."
     )
 
     fun rateLabel(symbol: String): String = p("Amount per hour ($symbol)", "Сума за годину ($symbol)")
@@ -170,6 +168,107 @@ class Strings(val uk: Boolean) {
         CurrencyOption("PLN", "zł", p("Polish Zloty", "Польський злотий")),
         CurrencyOption("UAH", "₴", p("Ukrainian Hryvnia", "Українська гривня"))
     )
+
+    // --- jobs
+    val jobsTitle = p("Jobs", "Місця роботи")
+    val addJob = p("Add job", "Додати роботу")
+    val editJob = p("Edit", "Змінити")
+    val jobName = p("Job name", "Назва роботи")
+    val jobNameHint = p("Up to 40 characters", "До 40 знаків")
+    val deleteJob = p("Delete job", "Видалити роботу")
+    val deleteJobConfirm = p(
+        "Delete this job and all of its entries? This cannot be undone.",
+        "Видалити цю роботу разом з усіма її записами? Це не можна скасувати."
+    )
+    val cannotDeleteLast = p("The last job cannot be deleted", "Останню роботу видалити не можна")
+    val defaultJobName = p("Main", "Основна")
+    val newJobName = p("New job", "Нова робота")
+    val close = p("Close", "Закрити")
+    val delete = p("Delete", "Видалити")
+    val currentJob = p("Current job", "Поточна робота")
+    val jobSettingsNote = p(
+        "Rate, weekend rate and tax belong to the selected job.",
+        "Ставка, ставка на вихідних і податок належать вибраній роботі."
+    )
+
+    // --- day types
+    val dayType = p("Day type", "Тип дня")
+    val typeWork = p("Work", "Робочий")
+    val typeVacation = p("Vacation", "Відпустка")
+    val typeSick = p("Sick", "Лікарняний")
+    val typeDayOff = p("Day off", "Вихідний")
+    val typeHoliday = p("Holiday", "Свято")
+    val holidayFootnote = p(
+        "* Holiday: hours and pay are counted as usual.",
+        "* Свято: години й оплата рахуються як зазвичай."
+    )
+    val offDayNote = p(
+        "No hours and no pay are counted for this day.",
+        "Для цього дня години й оплата не рахуються."
+    )
+
+    fun typeLabel(type: DayType): String = when (type) {
+        DayType.Work -> typeWork
+        DayType.Vacation -> typeVacation
+        DayType.Sick -> typeSick
+        DayType.DayOff -> typeDayOff
+        DayType.Holiday -> typeHoliday
+    }
+
+    // --- first day of week
+    val firstDayOfWeek = p("First day of the week", "Перший день тижня")
+    val firstMonday = p("Monday", "Понеділок")
+    val firstSunday = p("Sunday", "Неділя")
+
+    // --- summaries
+    val tabSummary = p("Summary", "Підсумки")
+    val summaryMonth = p("Month", "Місяць")
+    val summaryYear = p("Year", "Рік")
+    val allJobs = p("All jobs", "Усі роботи")
+    val metricPay = p("Pay", "Оплата")
+    val metricHours = p("Hours", "Години")
+    val avgPerDay = p("Average per worked day", "Середнє за робочий день")
+    val noDataPeriod = p("No data for this period", "Немає даних за цей період")
+    val prevPeriod = p("Previous period", "Попередній період")
+    val nextPeriod = p("Next period", "Наступний період")
+    val colPeriod = p("Period", "Період")
+    val colDays = p("Days worked", "Робочих днів")
+    val colGross = p("Gross", "Нараховано")
+    val colNet = p("Net", "Після податку")
+    val summaryIntro = p(
+        "Export this summary as a file.",
+        "Експортуйте ці підсумки у файл."
+    )
+    val summaryChartTitle = p("Chart", "Діаграма")
+
+    // --- data: backup and restore
+    val secData = p("Data", "Дані")
+    val backupExport = p("Backup", "Резервна копія")
+    val backupExportHint = p(
+        "All jobs, entries and settings in one file.",
+        "Усі роботи, записи й налаштування в одному файлі."
+    )
+    val backupRestore = p("Restore from backup", "Відновити з копії")
+    val chooseFile = p("Choose file", "Обрати файл")
+    val backupInvalid = p(
+        "This is not a valid Hours Tracker backup",
+        "Це не схоже на резервну копію Hours Tracker"
+    )
+    val restoreTitle = p("Restore backup", "Відновлення копії")
+    fun restoreInfo(jobs: Int, days: Int): String = p(
+        "The file contains $jobs job(s) and $days recorded day(s).",
+        "У файлі: робіт — $jobs, записаних днів — $days."
+    )
+    val restoreChoose = p(
+        "Replace all removes everything on this device first. Merge adds the days from the file " +
+            "(the file wins if a date exists in both) and keeps your settings.",
+        "Замінити все спочатку видаляє всі поточні дані. Об'єднати додає дні з файлу " +
+            "(якщо дата є в обох, береться з файлу) і залишає ваші налаштування."
+    )
+    val replaceAll = p("Replace all", "Замінити все")
+    val merge = p("Merge", "Об'єднати")
+    val restored = p("Backup restored", "Копію відновлено")
+    val backupFailed = p("Could not read the file", "Не вдалося прочитати файл")
 
     // --- dates
     private val daysEn = listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")

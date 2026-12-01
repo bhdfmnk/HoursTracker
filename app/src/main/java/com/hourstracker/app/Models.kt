@@ -10,11 +10,39 @@ import java.util.Locale
 
 private const val MINUTES_PER_DAY = 24 * 60
 
+/** A place of work. Every job has its own entries, rate, weekend factor and tax. */
+data class Job(
+    val id: String,
+    val name: String,
+    val hourlyRate: Double = 0.0,
+    val weekendMultiplier: Double = 1.5,
+    val taxRate: Double = 0.0
+)
+
+/** What kind of day an entry is. Vacation, sick and day off never pay and never count as worked. */
+enum class DayType(val key: String, val countsAsWork: Boolean) {
+    Work("work", true),
+    Vacation("vacation", false),
+    Sick("sick", false),
+    DayOff("off", false),
+    Holiday("holiday", true);
+
+    companion object {
+        fun fromKey(key: String?): DayType? = values().firstOrNull { it.key == key }
+    }
+}
+
+/**
+ * hourlyRate, weekendMultiplier and taxRate hold the values of the job that is active right now,
+ * so the screens can keep reading them from here. The rest is global.
+ */
 data class Settings(
     val hourlyRate: Double = 0.0,
     /** On Saturdays and Sundays the hourly rate is multiplied by this (1 = same rate). */
     val weekendMultiplier: Double = 1.5,
     val taxRate: Double = 0.0,
+    /** 0 = the week starts on Monday, 1 = on Sunday. */
+    val firstDay: Int = 0,
     val showTax: Boolean = true,
     val currency: String = "£",
     /** false = 24-hour clock (13:30), true = 12-hour clock with AM/PM (1:30 PM). */
@@ -31,6 +59,13 @@ data class Settings(
         get() = showTax && taxRate > 0.0
 }
 
+/** The global settings with the pay values of one job filled in. */
+fun Settings.withJob(job: Job): Settings = copy(
+    hourlyRate = job.hourlyRate,
+    weekendMultiplier = job.weekendMultiplier,
+    taxRate = job.taxRate
+)
+
 /**
  * One day of work. Times are stored as minutes since midnight (0..1439),
  * so 13:30 is 810. If the end is earlier than the start the shift is
@@ -44,17 +79,23 @@ data class DayEntry(
     val subtractBreak: Boolean = true,
     val note: String = "",
     /** A one-off rate multiplier for this day. null = use the default (weekend factor or 1). */
-    val rateMultiplier: Double? = null
+    val rateMultiplier: Double? = null,
+    val type: DayType = DayType.Work
 ) {
     val isEmpty: Boolean
         get() = startMin == null && endMin == null && breakMin == 0 && subtractBreak &&
-            note.isBlank() && rateMultiplier == null
+            note.isBlank() && rateMultiplier == null && type == DayType.Work
+
+    /** false for vacation, sick and day off: no hours, no pay. */
+    val countsAsWork: Boolean
+        get() = type.countsAsWork
 
     val hasTimes: Boolean
-        get() = startMin != null && endMin != null
+        get() = countsAsWork && startMin != null && endMin != null
 
     val workedMinutes: Int
         get() {
+            if (!countsAsWork) return 0
             val s = startMin ?: return 0
             val e = endMin ?: return 0
             var diff = e - s
@@ -76,8 +117,9 @@ data class WeekSummary(
     val daysWorked: Int
 )
 
-fun weekStartOf(date: LocalDate): LocalDate =
-    date.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+/** The first day of the week that contains [date]. firstDay: 0 = Monday, 1 = Sunday. */
+fun weekStartOf(date: LocalDate, firstDay: Int = 0): LocalDate =
+    date.with(TemporalAdjusters.previousOrSame(if (firstDay == 1) DayOfWeek.SUNDAY else DayOfWeek.MONDAY))
 
 fun payCents(minutes: Int, rate: Double): Long =
     Math.round(minutes * rate * 100.0 / 60.0)
@@ -175,13 +217,15 @@ fun elapsedMinutes(now: LocalDateTime, date: LocalDate, startMin: Int): Int =
     Duration.between(date.atTime(startMin / 60, startMin % 60), now).toMinutes().toInt().coerceAtLeast(0)
 
 fun punchState(now: LocalDateTime, today: DayEntry, yesterday: DayEntry): PunchState {
-    val todayStart = today.startMin
-    val yesterdayStart = yesterday.startMin
+    // A vacation / sick / day-off entry has no running shift, whatever times it may still hold.
+    val todayStart = if (today.countsAsWork) today.startMin else null
+    val yesterdayStart = if (yesterday.countsAsWork) yesterday.startMin else null
     val overnightOpen = yesterdayStart != null && yesterday.endMin == null &&
         Duration.between(yesterday.date.atTime(yesterdayStart / 60, yesterdayStart % 60), now).toMinutes() in 0L until 24L * 60L
     return when {
         todayStart != null && today.endMin == null -> PunchState(PunchKind.End, today.date, todayStart)
-        todayStart == null && overnightOpen -> PunchState(PunchKind.End, yesterday.date, yesterdayStart)
+        todayStart == null && overnightOpen && yesterdayStart != null ->
+            PunchState(PunchKind.End, yesterday.date, yesterdayStart)
         todayStart == null -> PunchState(PunchKind.Start, today.date, null)
         else -> PunchState(PunchKind.Done, today.date, todayStart)
     }
@@ -201,24 +245,35 @@ fun weekRangeLabel(weekStart: LocalDate, s: Strings): String {
 fun fullDateLabel(date: LocalDate, s: Strings): String =
     date.format(DateTimeFormatter.ofPattern(s.patternFull, s.locale))
 
-fun buildReportText(weekStart: LocalDate, week: WeekSummary, settings: Settings, s: Strings): String {
+fun buildReportText(
+    weekStart: LocalDate,
+    week: WeekSummary,
+    settings: Settings,
+    s: Strings,
+    jobName: String? = null
+): String {
     val sb = StringBuilder()
     sb.appendLine(s.appTitle)
+    if (jobName != null) sb.appendLine(jobName)
     sb.appendLine(weekRangeLabel(weekStart, s))
     sb.appendLine()
     week.days.forEachIndexed { i, day ->
         val name = s.dayShort(day.date.dayOfWeek)
-        if (!day.hasTimes) {
-            sb.appendLine("$name  --")
+        val typeText = s.typeLabel(day.type)
+        if (!day.countsAsWork) {
+            sb.appendLine("$name  $typeText")
+        } else if (!day.hasTimes) {
+            sb.appendLine(if (day.type == DayType.Holiday) "$name  $typeText" else "$name  --")
         } else {
             val start = formatClock(day.startMin ?: 0, settings.use12h)
             val end = formatClock(day.endMin ?: 0, settings.use12h)
             val mult = week.dayMultipliers[i]
             val multTag = if (mult != 1.0) " (" + multiplierLabel(mult, s) + ")" else ""
+            val typeTag = if (day.type == DayType.Holiday) " [" + typeText + "]" else ""
             sb.appendLine(
                 name + "  " + start + " - " + end + "  " +
                     formatDuration(week.dayMinutes[i], s) + "  " +
-                    formatMoney(week.dayCents[i], settings.currency, s) + multTag
+                    formatMoney(week.dayCents[i], settings.currency, s) + multTag + typeTag
             )
             if (day.breakMin > 0) {
                 val extra = if (day.subtractBreak) "" else " (not subtracted)"

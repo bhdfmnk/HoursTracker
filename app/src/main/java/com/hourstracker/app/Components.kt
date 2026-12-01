@@ -649,3 +649,112 @@ fun CurrencyDialog(current: String, onSelect: (String) -> Unit, onDismiss: () ->
         }
     )
 }
+
+/** The colour of a day-type label. All of these keep at least 4.5:1 on the card colour. */
+@Composable
+fun dayTypeColor(type: DayType): Color {
+    val scheme = MaterialTheme.colorScheme
+    val palette = LocalPalette.current
+    return when (type) {
+        DayType.Work -> scheme.onSurface
+        DayType.Vacation -> scheme.primary
+        DayType.Sick -> scheme.error
+        DayType.DayOff -> scheme.onSurfaceVariant
+        DayType.Holiday -> palette.payGreen
+    }
+}
+
+/** Pick Work / Vacation / Sick / Day off / Holiday. */
+@Composable
+fun DayTypeDialog(current: DayType, onSelect: (DayType) -> Unit, onDismiss: () -> Unit) {
+    val s = LocalStrings.current
+    val scheme = MaterialTheme.colorScheme
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(s.dayType) },
+        text = {
+            Column {
+                DayType.values().forEach { type ->
+                    val selected = type == current
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable(role = Role.RadioButton) { onSelect(type) }
+                            .padding(horizontal = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                            if (selected) {
+                                Icon(
+                                    imageVector = Icons.Filled.Check,
+                                    contentDescription = null,
+                                    tint = scheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = s.typeLabel(type),
+                            color = dayTypeColor(type),
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            fontSize = 17.sp
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text(s.cancel) }
+        }
+    )
+}
+
+/** Previous / next arrows around a label (used by the Summary tab). */
+@Composable
+fun PeriodNavigator(
+    label: String,
+    prevDescription: String,
+    nextDescription: String,
+    onPrev: () -> Unit,
+    onNext: () -> Unit,
+    onLabelClick: () -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 8.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        IconButton(onClick = onPrev, modifier = Modifier.size(40.dp)) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                contentDescription = prevDescription,
+                tint = scheme.primary,
+                modifier = Modifier.size(22.dp)
+            )
+        }
+        Text(
+            text = label,
+            modifier = Modifier
+                .weight(1f)
+                .clickable(onClick = onLabelClick)
+                .padding(vertical = 8.dp),
+            textAlign = TextAlign.Center,
+            color = scheme.primary,
+            fontWeight = FontWeight.Bold,
+            fontSize = 16.sp
+        )
+        IconButton(onClick = onNext, modifier = Modifier.size(40.dp)) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                contentDescription = nextDescription,
+                tint = scheme.primary,
+                modifier = Modifier.size(22.dp)
+            )
+        }
+    }
+}

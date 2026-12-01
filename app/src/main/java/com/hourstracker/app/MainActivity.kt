@@ -8,8 +8,10 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
@@ -31,6 +33,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
@@ -62,6 +65,7 @@ fun App(vm: TrackerViewModel) {
     val scheme = MaterialTheme.colorScheme
     var mainTab by rememberSaveable { mutableIntStateOf(0) }
     var openDayText by rememberSaveable { mutableStateOf<String?>(null) }
+    var showJobs by rememberSaveable { mutableStateOf(false) }
     val pagerState = rememberPagerState(pageCount = { 3 })
     val scope = rememberCoroutineScope()
     val openDay = openDayText?.let { LocalDate.parse(it) }
@@ -89,17 +93,30 @@ fun App(vm: TrackerViewModel) {
         contentColor = scheme.onBackground
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            Box(
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(palette.header)
                     .statusBarsPadding()
-                    .padding(horizontal = 20.dp, vertical = 16.dp)
+                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text(s.appTitle, color = Color.White, fontSize = 22.sp)
+                Text(
+                    text = s.appTitle,
+                    color = Color.White,
+                    fontSize = 22.sp,
+                    maxLines = 1,
+                    modifier = Modifier.weight(1f)
+                )
+                JobChip(
+                    name = vm.activeJob.name,
+                    onClick = { showJobs = true },
+                    modifier = Modifier.padding(start = 12.dp)
+                )
             }
 
-            AppTabs(listOf(s.appTitle, s.tabSettings), mainTab) { mainTab = it }
+            AppTabs(listOf(s.appTitle, s.tabSummary, s.tabSettings), mainTab) { mainTab = it }
 
             Box(
                 modifier = Modifier
@@ -108,8 +125,10 @@ fun App(vm: TrackerViewModel) {
                     .navigationBarsPadding()
                     .imePadding()
             ) {
-                if (mainTab == 1) {
+                if (mainTab == 2) {
                     SettingsScreen(vm)
+                } else if (mainTab == 1) {
+                    SummaryScreen(vm)
                 } else if (openDay != null) {
                     DayDetailScreen(vm, openDay) { openDayText = null }
                 } else {
@@ -138,6 +157,10 @@ fun App(vm: TrackerViewModel) {
                 }
             }
         }
+    }
+
+    if (showJobs) {
+        JobsDialog(vm) { showJobs = false }
     }
 }
 

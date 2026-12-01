@@ -37,6 +37,17 @@ import java.time.LocalDateTime
 private class ManualTarget(val date: LocalDate, val isStart: Boolean)
 
 /**
+ * Records a start time. On a vacation / sick / day-off entry this turns the day back into a
+ * working day and drops the old end time, so a new shift starts clean.
+ */
+private fun withStart(e: DayEntry, minutes: Int): DayEntry =
+    if (e.countsAsWork) {
+        e.copy(startMin = minutes)
+    } else {
+        e.copy(type = DayType.Work, startMin = minutes, endMin = null)
+    }
+
+/**
  * The "Start shift / End shift" card.
  * One tap records the current time. A double tap or a long press opens the time dialog
  * so the time can be typed in by hand instead.
@@ -81,7 +92,7 @@ fun QuickPunch(vm: TrackerViewModel) {
         val clock = formatClock(minutes, settings.use12h)
         when (state.kind) {
             PunchKind.Start -> {
-                vm.update(stamp.toLocalDate()) { e -> e.copy(startMin = minutes) }
+                vm.update(stamp.toLocalDate()) { e -> withStart(e, minutes) }
                 toast(s.punchStarted + " " + clock)
             }
             PunchKind.End -> {
@@ -187,7 +198,7 @@ fun QuickPunch(vm: TrackerViewModel) {
             hint = if (settings.use12h) s.hint12 else s.hint24,
             onSave = { minutes ->
                 vm.update(target.date) { e ->
-                    if (target.isStart) e.copy(startMin = minutes) else e.copy(endMin = minutes)
+                    if (target.isStart) withStart(e, minutes) else e.copy(endMin = minutes)
                 }
                 manual = null
             },

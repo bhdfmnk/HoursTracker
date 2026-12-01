@@ -1,5 +1,6 @@
 package com.hourstracker.app
 
+import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
@@ -9,7 +10,10 @@ import java.util.Locale
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
-/** Builds the week report as a PDF, CSV or Excel (.xlsx) file, entirely on the device. */
+/**
+ * Builds the week report and the month / year summary as PDF, CSV or Excel (.xlsx) files,
+ * entirely on the device.
+ */
 object Exporter {
     const val MIME_PDF = "application/pdf"
     const val MIME_CSV = "text/csv"
@@ -18,9 +22,26 @@ object Exporter {
     fun baseName(weekStart: LocalDate): String =
         "HoursReport_" + weekStart.toString() + "_" + weekStart.plusDays(6).toString()
 
+    fun summaryBaseName(period: String): String = "HoursSummary_" + period
+
+    // Column positions of the week sheet. The Excel column letters are derived from these.
+    private const val C_DATE = 0
+    private const val C_DAY = 1
+    private const val C_TYPE = 2
+    private const val C_START = 3
+    private const val C_END = 4
+    private const val C_BREAK = 5
+    private const val C_HM = 6
+    private const val C_DEC = 7
+    private const val C_MULT = 8
+    private const val C_PAY = 9
+    private const val C_NOTE = 10
+
     private class ExportRow(
         val date: LocalDate,
         val day: String,
+        val type: DayType,
+        val typeText: String,
         val start: String,
         val end: String,
         val brk: String,
@@ -33,16 +54,23 @@ object Exporter {
         /** The rate multiplier as plain text ("1.5"), empty when the day is paid at the normal rate. */
         val multText: String
             get() = if (!hasTimes || mult == 1.0) "" else java.math.BigDecimal.valueOf(mult).stripTrailingZeros().toPlainString()
+
+        /** The label for the Type column: empty for an ordinary working day. */
+        val typeColumn: String
+            get() = if (type == DayType.Work) "" else typeText
     }
 
     private fun rowsOf(week: WeekSummary, settings: Settings, s: Strings): List<ExportRow> =
         week.days.mapIndexed { i, d ->
+            val off = !d.countsAsWork
             ExportRow(
                 date = d.date,
                 day = s.dayShort(d.date.dayOfWeek),
-                start = d.startMin?.let { formatClock(it, settings.use12h) } ?: "",
-                end = d.endMin?.let { formatClock(it, settings.use12h) } ?: "",
-                brk = if (d.breakMin > 0) formatHm(d.breakMin) else "",
+                type = d.type,
+                typeText = s.typeLabel(d.type),
+                start = if (off) "" else d.startMin?.let { formatClock(it, settings.use12h) } ?: "",
+                end = if (off) "" else d.endMin?.let { formatClock(it, settings.use12h) } ?: "",
+                brk = if (off || d.breakMin <= 0) "" else formatHm(d.breakMin),
                 minutes = week.dayMinutes[i],
                 hasTimes = d.hasTimes,
                 mult = week.dayMultipliers[i],
@@ -62,21 +90,25 @@ object Exporter {
         return if (needsQuotes) "\"" + value.replace("\"", "\"\"") + "\"" else value
     }
 
-    fun csv(weekStart: LocalDate, week: WeekSummary, settings: Settings, s: Strings): ByteArray {
-        val sb = StringBuilder()
-        sb.append('﻿') // byte order mark: Excel then reads the file as UTF-8
+    private class CsvWriter {
+        private val sb = StringBuilder().append('﻿') // byte order mark: Excel then reads the file as UTF-8
 
         fun line(vararg cells: String) {
             sb.append(cells.joinToString(",") { csvCell(it) }).append("\r\n")
         }
 
-        line(
-            s.exportDate, s.colDay, s.colStart, s.colEnd, s.colBreak,
+        fun bytes(): ByteArray = sb.toString().toByteArray(Charsets.UTF_8)
+    }
+
+    fun csv(weekStart: LocalDate, week: WeekSummary, settings: Settings, s: Strings): ByteArray {
+        val w = CsvWriter()
+        w.line(
+            s.exportDate, s.colDay, s.dayType, s.colStart, s.colEnd, s.colBreak,
             s.hoursHm, s.hoursDecimal, s.rateX, s.colPay + " (" + settings.currency + ")", s.note
         )
         rowsOf(week, settings, s).forEach { r ->
-            line(
-                r.date.toString(), r.day, r.start, r.end, r.brk,
+            w.line(
+                r.date.toString(), r.day, r.typeColumn, r.start, r.end, r.brk,
                 if (r.hasTimes) formatHm(r.minutes) else "",
                 if (r.hasTimes) decimalHours(r.minutes) else "",
                 r.multText,
@@ -84,19 +116,58 @@ object Exporter {
                 r.note
             )
         }
-        line(
-            s.total, "", "", "", "",
+        w.line(
+            s.total, "", "", "", "", "",
             formatHm(week.totalMinutes), decimalHours(week.totalMinutes), "", money(week.grossCents), ""
         )
         if (settings.taxActive) {
-            line(
-                s.tax + " (" + formatNumber(settings.taxRate, s) + "%)", "", "", "", "",
+            w.line(
+                s.tax + " (" + formatNumber(settings.taxRate, s) + "%)", "", "", "", "", "",
                 "", "", "", "-" + money(week.taxCents), ""
             )
-            line(s.netPay, "", "", "", "", "", "", "", money(week.netCents), "")
+            w.line(s.netPay, "", "", "", "", "", "", "", "", money(week.netCents), "")
         }
-        return sb.toString().toByteArray(Charsets.UTF_8)
+        return w.bytes()
     }
+
+    /** Month / year summary. Rows are the weeks of a month or the months of a year. */
+    fun summaryCsv(
+        title: String,
+        scope: String,
+        summary: Summary,
+        settings: Settings,
+        taxPercent: Double?,
+        s: Strings
+    ): ByteArray {
+        val w = CsvWriter()
+        w.line(
+            s.colPeriod, s.colDays, s.hoursHm, s.hoursDecimal, s.colPay + " (" + settings.currency + ")"
+        )
+        summary.buckets.forEach { b ->
+            val has = b.minutes > 0
+            w.line(
+                b.label,
+                if (b.days > 0) b.days.toString() else "",
+                if (has) formatHm(b.minutes) else "",
+                if (has) decimalHours(b.minutes) else "",
+                if (has) money(b.grossCents) else ""
+            )
+        }
+        w.line(
+            s.total, summary.daysWorked.toString(),
+            formatHm(summary.minutes), decimalHours(summary.minutes), money(summary.grossCents)
+        )
+        if (settings.showTax && summary.taxCents > 0L) {
+            w.line(taxLabel(taxPercent, s), "", "", "", "-" + money(summary.taxCents))
+            w.line(s.netPay, "", "", "", money(summary.netCents))
+        }
+        w.line()
+        w.line(title + " - " + scope)
+        return w.bytes()
+    }
+
+    private fun taxLabel(taxPercent: Double?, s: Strings): String =
+        if (taxPercent != null) s.tax + " (" + formatNumber(taxPercent, s) + "%)" else s.tax
 
     // ----------------------------------------------------------------- XLSX
 
@@ -184,80 +255,8 @@ object Exporter {
     private fun rowXml(row: Int, cells: List<String>): String =
         "<row r=\"" + row + "\">" + cells.joinToString("") + "</row>"
 
-    fun xlsx(weekStart: LocalDate, week: WeekSummary, settings: Settings, s: Strings): ByteArray {
-        val rows = rowsOf(week, settings, s)
-        val sheetRows = StringBuilder()
-
-        // row 1: title
-        sheetRows.append(
-            rowXml(1, listOf(textCell(0, 1, s.appTitle + " - " + weekRangeLabel(weekStart, s), 1)))
-        )
-
-        // row 3: column headers
-        val headers = listOf(
-            s.exportDate, s.colDay, s.colStart, s.colEnd, s.colBreak,
-            s.hoursHm, s.hoursDecimal, s.rateX, s.colPay + " (" + settings.currency + ")", s.note
-        )
-        sheetRows.append(rowXml(3, headers.mapIndexed { i, h -> textCell(i, 3, h, 1) }))
-
-        // rows 4..10: the seven days
-        val firstDay = 4
-        rows.forEachIndexed { i, r ->
-            val n = firstDay + i
-            val cells = mutableListOf<String>()
-            cells.add(textCell(0, n, r.date.toString()))
-            cells.add(textCell(1, n, r.day))
-            cells.add(textCell(2, n, r.start))
-            cells.add(textCell(3, n, r.end))
-            cells.add(textCell(4, n, r.brk))
-            if (r.hasTimes) {
-                cells.add(textCell(5, n, formatHm(r.minutes)))
-                cells.add(numberCell(6, n, preciseHours(r.minutes), 2))
-                if (r.multText.isNotEmpty()) cells.add(numberCell(7, n, r.multText, 0))
-                cells.add(numberCell(8, n, money(r.cents), 2))
-            }
-            cells.add(textCell(9, n, r.note))
-            sheetRows.append(rowXml(n, cells))
-        }
-        val lastDay = firstDay + rows.size - 1
-
-        // totals: sums are real formulas, so the sheet stays correct if cells are edited
-        val totalRow = lastDay + 1
-        sheetRows.append(
-            rowXml(
-                totalRow,
-                listOf(
-                    textCell(0, totalRow, s.total, 1),
-                    textCell(5, totalRow, formatHm(week.totalMinutes), 1),
-                    formulaCell(6, totalRow, "SUM(G" + firstDay + ":G" + lastDay + ")", preciseHours(week.totalMinutes), 3),
-                    formulaCell(8, totalRow, "SUM(I" + firstDay + ":I" + lastDay + ")", money(week.grossCents), 3)
-                )
-            )
-        )
-        if (settings.taxActive) {
-            val taxRow = totalRow + 1
-            val netRow = totalRow + 2
-            sheetRows.append(
-                rowXml(
-                    taxRow,
-                    listOf(
-                        textCell(0, taxRow, s.tax + " (" + formatNumber(settings.taxRate, s) + "%)", 1),
-                        numberCell(8, taxRow, "-" + money(week.taxCents), 2)
-                    )
-                )
-            )
-            sheetRows.append(
-                rowXml(
-                    netRow,
-                    listOf(
-                        textCell(0, netRow, s.netPay, 1),
-                        formulaCell(8, netRow, "I" + totalRow + "+I" + taxRow, money(week.netCents), 3)
-                    )
-                )
-            )
-        }
-
-        val widths = listOf(12, 8, 11, 11, 9, 13, 16, 10, 14, 40)
+    /** Wraps sheet rows into a complete .xlsx package. */
+    private fun xlsxPackage(sheetRows: String, widths: List<Int>): ByteArray {
         val cols = StringBuilder("<cols>")
         widths.forEachIndexed { i, w ->
             cols.append("<col min=\"").append(i + 1).append("\" max=\"").append(i + 1)
@@ -268,7 +267,7 @@ object Exporter {
         val sheet = XML_HEAD +
             "<worksheet xmlns=\"" + NS_MAIN + "\">" +
             cols.toString() +
-            "<sheetData>" + sheetRows.toString() + "</sheetData>" +
+            "<sheetData>" + sheetRows + "</sheetData>" +
             "</worksheet>"
 
         val out = ByteArrayOutputStream()
@@ -286,6 +285,164 @@ object Exporter {
             put("xl/worksheets/sheet1.xml", sheet)
         }
         return out.toByteArray()
+    }
+
+    fun xlsx(
+        weekStart: LocalDate,
+        week: WeekSummary,
+        settings: Settings,
+        s: Strings,
+        jobName: String? = null
+    ): ByteArray {
+        val rows = rowsOf(week, settings, s)
+        val sheetRows = StringBuilder()
+
+        // row 1: title
+        val title = s.appTitle + (if (jobName != null) " - $jobName" else "") + " - " + weekRangeLabel(weekStart, s)
+        sheetRows.append(rowXml(1, listOf(textCell(0, 1, title, 1))))
+
+        // row 3: column headers
+        val headers = listOf(
+            s.exportDate, s.colDay, s.dayType, s.colStart, s.colEnd, s.colBreak,
+            s.hoursHm, s.hoursDecimal, s.rateX, s.colPay + " (" + settings.currency + ")", s.note
+        )
+        sheetRows.append(rowXml(3, headers.mapIndexed { i, h -> textCell(i, 3, h, 1) }))
+
+        // rows 4..10: the seven days
+        val firstDay = 4
+        rows.forEachIndexed { i, r ->
+            val n = firstDay + i
+            val cells = mutableListOf<String>()
+            cells.add(textCell(C_DATE, n, r.date.toString()))
+            cells.add(textCell(C_DAY, n, r.day))
+            cells.add(textCell(C_TYPE, n, r.typeColumn))
+            cells.add(textCell(C_START, n, r.start))
+            cells.add(textCell(C_END, n, r.end))
+            cells.add(textCell(C_BREAK, n, r.brk))
+            if (r.hasTimes) {
+                cells.add(textCell(C_HM, n, formatHm(r.minutes)))
+                cells.add(numberCell(C_DEC, n, preciseHours(r.minutes), 2))
+                if (r.multText.isNotEmpty()) cells.add(numberCell(C_MULT, n, r.multText, 0))
+                cells.add(numberCell(C_PAY, n, money(r.cents), 2))
+            }
+            cells.add(textCell(C_NOTE, n, r.note))
+            sheetRows.append(rowXml(n, cells))
+        }
+        val lastDay = firstDay + rows.size - 1
+
+        // totals: sums are real formulas, so the sheet stays correct if cells are edited
+        val decLetter = colName(C_DEC)
+        val payLetter = colName(C_PAY)
+        val totalRow = lastDay + 1
+        sheetRows.append(
+            rowXml(
+                totalRow,
+                listOf(
+                    textCell(C_DATE, totalRow, s.total, 1),
+                    textCell(C_HM, totalRow, formatHm(week.totalMinutes), 1),
+                    formulaCell(
+                        C_DEC, totalRow, "SUM($decLetter$firstDay:$decLetter$lastDay)",
+                        preciseHours(week.totalMinutes), 3
+                    ),
+                    formulaCell(
+                        C_PAY, totalRow, "SUM($payLetter$firstDay:$payLetter$lastDay)",
+                        money(week.grossCents), 3
+                    )
+                )
+            )
+        )
+        if (settings.taxActive) {
+            val taxRow = totalRow + 1
+            val netRow = totalRow + 2
+            sheetRows.append(
+                rowXml(
+                    taxRow,
+                    listOf(
+                        textCell(C_DATE, taxRow, s.tax + " (" + formatNumber(settings.taxRate, s) + "%)", 1),
+                        numberCell(C_PAY, taxRow, "-" + money(week.taxCents), 2)
+                    )
+                )
+            )
+            sheetRows.append(
+                rowXml(
+                    netRow,
+                    listOf(
+                        textCell(C_DATE, netRow, s.netPay, 1),
+                        formulaCell(C_PAY, netRow, "$payLetter$totalRow+$payLetter$taxRow", money(week.netCents), 3)
+                    )
+                )
+            )
+        }
+
+        return xlsxPackage(sheetRows.toString(), listOf(12, 8, 11, 11, 11, 9, 13, 16, 10, 14, 40))
+    }
+
+    // Summary sheet columns: Period, Days worked, Hours h:mm, Hours decimal, Pay
+    fun summaryXlsx(
+        title: String,
+        scope: String,
+        summary: Summary,
+        settings: Settings,
+        taxPercent: Double?,
+        s: Strings
+    ): ByteArray {
+        val sheetRows = StringBuilder()
+        sheetRows.append(rowXml(1, listOf(textCell(0, 1, s.appTitle + " - " + title, 1))))
+        sheetRows.append(rowXml(2, listOf(textCell(0, 2, scope))))
+        sheetRows.append(
+            rowXml(
+                4,
+                listOf(
+                    s.colPeriod, s.colDays, s.hoursHm, s.hoursDecimal, s.colPay + " (" + settings.currency + ")"
+                ).mapIndexed { i, h -> textCell(i, 4, h, 1) }
+            )
+        )
+        val first = 5
+        summary.buckets.forEachIndexed { i, b ->
+            val n = first + i
+            val cells = mutableListOf(textCell(0, n, b.label))
+            if (b.days > 0) cells.add(numberCell(1, n, b.days.toString(), 0))
+            if (b.minutes > 0) {
+                cells.add(textCell(2, n, formatHm(b.minutes)))
+                cells.add(numberCell(3, n, preciseHours(b.minutes), 2))
+                cells.add(numberCell(4, n, money(b.grossCents), 2))
+            }
+            sheetRows.append(rowXml(n, cells))
+        }
+        val last = first + summary.buckets.size - 1
+        val totalRow = last + 1
+        sheetRows.append(
+            rowXml(
+                totalRow,
+                listOf(
+                    textCell(0, totalRow, s.total, 1),
+                    formulaCell(1, totalRow, "SUM(B$first:B$last)", summary.daysWorked.toString(), 1),
+                    textCell(2, totalRow, formatHm(summary.minutes), 1),
+                    formulaCell(3, totalRow, "SUM(D$first:D$last)", preciseHours(summary.minutes), 3),
+                    formulaCell(4, totalRow, "SUM(E$first:E$last)", money(summary.grossCents), 3)
+                )
+            )
+        )
+        if (settings.showTax && summary.taxCents > 0L) {
+            val taxRow = totalRow + 1
+            val netRow = totalRow + 2
+            sheetRows.append(
+                rowXml(
+                    taxRow,
+                    listOf(textCell(0, taxRow, taxLabel(taxPercent, s), 1), numberCell(4, taxRow, "-" + money(summary.taxCents), 2))
+                )
+            )
+            sheetRows.append(
+                rowXml(
+                    netRow,
+                    listOf(
+                        textCell(0, netRow, s.netPay, 1),
+                        formulaCell(4, netRow, "E$totalRow+E$taxRow", money(summary.netCents), 3)
+                    )
+                )
+            )
+        }
+        return xlsxPackage(sheetRows.toString(), listOf(16, 14, 13, 16, 14))
     }
 
     // ------------------------------------------------------------------ PDF
@@ -321,29 +478,18 @@ object Exporter {
         return out
     }
 
-    fun pdf(weekStart: LocalDate, week: WeekSummary, settings: Settings, s: Strings): ByteArray {
-        val rows = rowsOf(week, settings, s)
+    /** A4 pages with a moving text baseline [y]; starts a new page when [ensure] runs out of room. */
+    private class PdfBuilder {
         val pageW = 595
         val pageH = 842
         val margin = 40f
         val left = margin
         val right = pageW - margin
-
-        val title = paint(22f, true)
-        val sub = paint(13f, false, 0xFF5C5C63.toInt())
-        val head = paint(11f, true, 0xFF5C5C63.toInt())
-        val body = paint(12f)
-        val bodyBold = paint(12f, true)
-        val green = paint(12f, true, 0xFF1B7F46.toInt())
-        val big = paint(14f, true)
-        val bigGreen = paint(14f, true, 0xFF1B7F46.toInt())
-        val red = paint(12f, true, 0xFFC62828.toInt())
-        val rule = paint(1f, false, 0xFFB0B0B5.toInt())
-
-        val doc = PdfDocument()
-        var pageNumber = 1
-        var page = doc.startPage(PdfDocument.PageInfo.Builder(pageW, pageH, pageNumber).create())
-        var canvas = page.canvas
+        private val rule = paint(1f, false, 0xFFB0B0B5.toInt())
+        private val doc = PdfDocument()
+        private var pageNumber = 1
+        private var page = doc.startPage(PdfDocument.PageInfo.Builder(pageW, pageH, pageNumber).create())
+        private var canvas: Canvas = page.canvas
         var y = 56f
 
         fun ensure(space: Float) {
@@ -368,6 +514,38 @@ object Exporter {
             canvas.drawLine(left, y, right, y, rule)
         }
 
+        fun finish(): ByteArray {
+            doc.finishPage(page)
+            val out = ByteArrayOutputStream()
+            doc.writeTo(out)
+            doc.close()
+            return out.toByteArray()
+        }
+    }
+
+    fun pdf(
+        weekStart: LocalDate,
+        week: WeekSummary,
+        settings: Settings,
+        s: Strings,
+        jobName: String? = null
+    ): ByteArray {
+        val rows = rowsOf(week, settings, s)
+        val b = PdfBuilder()
+        val left = b.left
+        val right = b.right
+
+        val title = paint(22f, true)
+        val sub = paint(13f, false, 0xFF5C5C63.toInt())
+        val head = paint(11f, true, 0xFF5C5C63.toInt())
+        val body = paint(12f)
+        val bodyBold = paint(12f, true)
+        val green = paint(12f, true, 0xFF1B7F46.toInt())
+        val big = paint(14f, true)
+        val bigGreen = paint(14f, true, 0xFF1B7F46.toInt())
+        val red = paint(12f, true, 0xFFC62828.toInt())
+        val small = paint(9.5f, false, 0xFF5C5C63.toInt())
+
         // column positions
         val colStart = 110f
         val colEnd = 190f
@@ -376,82 +554,168 @@ object Exporter {
         val colHours = 435f
         val colPay = right
 
-        textAt(s.appTitle, left, title)
-        y += 22f
-        textAt(weekRangeLabel(weekStart, s), left, sub)
-        y += 28f
+        b.textAt(s.appTitle, left, title)
+        b.y += 22f
+        b.textAt(
+            (if (jobName != null) "$jobName · " else "") + weekRangeLabel(weekStart, s),
+            left, sub
+        )
+        b.y += 28f
 
-        hline()
-        y += 18f
-        textAt(s.colDay, left, head)
-        textAt(s.colStart, colStart, head)
-        textAt(s.colEnd, colEnd, head)
-        textAt(s.colBreak, colBreak, head)
-        textAt(s.rateX, colRate, head)
-        textRight(s.colHours, colHours, head)
-        textRight(s.colPay, colPay, head)
-        y += 8f
-        hline()
+        b.hline()
+        b.y += 18f
+        b.textAt(s.colDay, left, head)
+        b.textAt(s.colStart, colStart, head)
+        b.textAt(s.colEnd, colEnd, head)
+        b.textAt(s.colBreak, colBreak, head)
+        b.textAt(s.rateX, colRate, head)
+        b.textRight(s.colHours, colHours, head)
+        b.textRight(s.colPay, colPay, head)
+        b.y += 8f
+        b.hline()
 
         rows.forEach { r ->
-            ensure(30f)
-            y += 22f
-            textAt(r.day + " " + r.date.dayOfMonth, left, body)
-            textAt(if (r.hasTimes) r.start else "--", colStart, body)
-            textAt(if (r.hasTimes) r.end else "--", colEnd, body)
-            textAt(if (r.brk.isNotEmpty()) r.brk else "--", colBreak, body)
-            textAt(if (r.multText.isNotEmpty()) "×" + r.multText else "--", colRate, body)
-            textRight(if (r.hasTimes) formatDuration(r.minutes, s) else "--", colHours, body)
-            textRight(if (r.hasTimes) formatMoney(r.cents, settings.currency, s) else "--", colPay, green)
-        }
-
-        y += 10f
-        hline()
-        ensure(110f)
-        y += 24f
-        textAt(s.totalHours, left, big)
-        textRight(formatDuration(week.totalMinutes, s), colPay, big)
-        y += 22f
-        textAt(s.totalPay, left, big)
-        textRight(formatMoney(week.grossCents, settings.currency, s), colPay, bigGreen)
-        if (settings.taxActive) {
-            y += 20f
-            textAt(s.tax + " (" + formatNumber(settings.taxRate, s) + "%)", left, body)
-            textRight("-" + formatMoney(week.taxCents, settings.currency, s), colPay, red)
-            y += 20f
-            textAt(s.netPay, left, bodyBold)
-            textRight(formatMoney(week.netCents, settings.currency, s), colPay, green)
-        }
-        y += 20f
-        textAt(s.daysWorked, left, body)
-        textRight(week.daysWorked.toString(), colPay, body)
-
-        val withNotes = rows.filter { it.note.isNotEmpty() }
-        if (withNotes.isNotEmpty()) {
-            y += 14f
-            ensure(60f)
-            hline()
-            y += 24f
-            textAt(s.notes, left, big)
-            withNotes.forEach { r ->
-                val lines = wrap(r.note, body, right - colStart)
-                ensure(24f)
-                y += 22f
-                textAt(r.day, left, bodyBold)
-                lines.forEachIndexed { i, ln ->
-                    if (i > 0) {
-                        ensure(18f)
-                        y += 16f
-                    }
-                    textAt(ln, colStart - 30f, body)
-                }
+            b.ensure(42f)
+            b.y += 22f
+            b.textAt(r.day + " " + r.date.dayOfMonth, left, body)
+            b.textAt(if (r.hasTimes) r.start else "--", colStart, body)
+            b.textAt(if (r.hasTimes) r.end else "--", colEnd, body)
+            b.textAt(if (r.brk.isNotEmpty()) r.brk else "--", colBreak, body)
+            b.textAt(if (r.multText.isNotEmpty()) "×" + r.multText else "--", colRate, body)
+            b.textRight(if (r.hasTimes) formatDuration(r.minutes, s) else "--", colHours, body)
+            b.textRight(if (r.hasTimes) formatMoney(r.cents, settings.currency, s) else "--", colPay, green)
+            if (r.type != DayType.Work) {
+                // the day type, small, under the day name
+                b.y += 11f
+                b.textAt(r.typeText, left, small)
             }
         }
 
-        doc.finishPage(page)
-        val out = ByteArrayOutputStream()
-        doc.writeTo(out)
-        doc.close()
-        return out.toByteArray()
+        b.y += 10f
+        b.hline()
+        b.ensure(110f)
+        b.y += 24f
+        b.textAt(s.totalHours, left, big)
+        b.textRight(formatDuration(week.totalMinutes, s), colPay, big)
+        b.y += 22f
+        b.textAt(s.totalPay, left, big)
+        b.textRight(formatMoney(week.grossCents, settings.currency, s), colPay, bigGreen)
+        if (settings.taxActive) {
+            b.y += 20f
+            b.textAt(s.tax + " (" + formatNumber(settings.taxRate, s) + "%)", left, body)
+            b.textRight("-" + formatMoney(week.taxCents, settings.currency, s), colPay, red)
+            b.y += 20f
+            b.textAt(s.netPay, left, bodyBold)
+            b.textRight(formatMoney(week.netCents, settings.currency, s), colPay, green)
+        }
+        b.y += 20f
+        b.textAt(s.daysWorked, left, body)
+        b.textRight(week.daysWorked.toString(), colPay, body)
+
+        val withNotes = rows.filter { it.note.isNotEmpty() }
+        if (withNotes.isNotEmpty()) {
+            b.y += 14f
+            b.ensure(60f)
+            b.hline()
+            b.y += 24f
+            b.textAt(s.notes, left, big)
+            withNotes.forEach { r ->
+                val lines = wrap(r.note, body, right - colStart)
+                b.ensure(24f)
+                b.y += 22f
+                b.textAt(r.day, left, bodyBold)
+                lines.forEachIndexed { i, ln ->
+                    if (i > 0) {
+                        b.ensure(18f)
+                        b.y += 16f
+                    }
+                    b.textAt(ln, colStart - 30f, body)
+                }
+            }
+        }
+        return b.finish()
+    }
+
+    fun summaryPdf(
+        title: String,
+        scope: String,
+        summary: Summary,
+        settings: Settings,
+        taxPercent: Double?,
+        s: Strings
+    ): ByteArray {
+        val b = PdfBuilder()
+        val left = b.left
+        val right = b.right
+
+        val titleP = paint(22f, true)
+        val sub = paint(13f, false, 0xFF5C5C63.toInt())
+        val head = paint(11f, true, 0xFF5C5C63.toInt())
+        val body = paint(12f)
+        val bodyBold = paint(12f, true)
+        val green = paint(12f, true, 0xFF1B7F46.toInt())
+        val big = paint(14f, true)
+        val bigGreen = paint(14f, true, 0xFF1B7F46.toInt())
+        val red = paint(12f, true, 0xFFC62828.toInt())
+
+        val colDays = 290f
+        val colHours = 420f
+        val colPay = right
+
+        b.textAt(s.appTitle, left, titleP)
+        b.y += 22f
+        b.textAt(title, left, sub)
+        b.y += 18f
+        b.textAt(scope, left, sub)
+        b.y += 24f
+
+        b.hline()
+        b.y += 18f
+        b.textAt(s.colPeriod, left, head)
+        b.textRight(s.colDays, colDays, head)
+        b.textRight(s.colHours, colHours, head)
+        b.textRight(s.colPay, colPay, head)
+        b.y += 8f
+        b.hline()
+
+        summary.buckets.forEach { bucket ->
+            b.ensure(30f)
+            b.y += 22f
+            val has = bucket.minutes > 0
+            b.textAt(bucket.label, left, body)
+            b.textRight(if (bucket.days > 0) bucket.days.toString() else "--", colDays, body)
+            b.textRight(if (has) formatDuration(bucket.minutes, s) else "--", colHours, body)
+            b.textRight(if (has) formatMoney(bucket.grossCents, settings.currency, s) else "--", colPay, green)
+        }
+
+        b.y += 10f
+        b.hline()
+        b.ensure(130f)
+        b.y += 24f
+        b.textAt(s.totalHours, left, big)
+        b.textRight(formatDuration(summary.minutes, s), colPay, big)
+        b.y += 22f
+        b.textAt(s.totalPay, left, big)
+        b.textRight(formatMoney(summary.grossCents, settings.currency, s), colPay, bigGreen)
+        if (settings.showTax && summary.taxCents > 0L) {
+            b.y += 20f
+            b.textAt(taxLabel(taxPercent, s), left, body)
+            b.textRight("-" + formatMoney(summary.taxCents, settings.currency, s), colPay, red)
+            b.y += 20f
+            b.textAt(s.netPay, left, bodyBold)
+            b.textRight(formatMoney(summary.netCents, settings.currency, s), colPay, green)
+        }
+        b.y += 20f
+        b.textAt(s.daysWorked, left, body)
+        b.textRight(summary.daysWorked.toString(), colPay, body)
+        if (summary.daysWorked > 0) {
+            b.y += 20f
+            b.textAt(s.avgPerDay, left, body)
+            b.textRight(
+                formatDuration(summary.avgMinutes, s) + " · " + formatMoney(summary.avgCents, settings.currency, s),
+                colPay, body
+            )
+        }
+        return b.finish()
     }
 }
