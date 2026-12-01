@@ -17,7 +17,22 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
+      # The same key for every build, so a new APK installs over the old one.
+      # Secrets: SIGNING_KEYSTORE_BASE64 (the .jks file in base64) and SIGNING_PASSWORD.
+      - name: Restore signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/hourstracker.jks"
+            echo "SIGNING_KEYSTORE_FILE=$RUNNER_TEMP/hourstracker.jks" >> "$GITHUB_ENV"
+          else
+            echo "::warning::No signing key in the repository secrets. This APK gets a throwaway key and will not install over other builds."
+          fi
+
       - name: Build debug APK
+        env:
+          SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
         run: |
           chmod +x gradlew
           ./gradlew assembleDebug

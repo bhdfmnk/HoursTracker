@@ -90,13 +90,17 @@ fun QuickPunch(vm: TrackerViewModel) {
         val stamp = LocalDateTime.now()
         val minutes = stamp.hour * 60 + stamp.minute
         val clock = formatClock(minutes, settings.use12h)
-        when (state.kind) {
+        // Worked out again from this exact moment: [state] can be up to 20 s old,
+        // which matters when the tap comes just after midnight.
+        val stampDay = stamp.toLocalDate()
+        val fresh = punchState(stamp, vm.entryFor(stampDay), vm.entryFor(stampDay.minusDays(1)))
+        when (fresh.kind) {
             PunchKind.Start -> {
-                vm.update(stamp.toLocalDate()) { e -> withStart(e, minutes) }
+                vm.update(fresh.date) { e -> withStart(e, minutes) }
                 toast(s.punchStarted + " " + clock)
             }
             PunchKind.End -> {
-                vm.update(state.date) { e -> e.copy(endMin = minutes) }
+                vm.update(fresh.date) { e -> e.copy(endMin = minutes) }
                 toast(s.punchEnded + " " + clock)
             }
             PunchKind.Done -> toast(s.punchAlready)

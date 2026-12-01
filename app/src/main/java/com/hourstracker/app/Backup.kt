@@ -22,6 +22,8 @@ object Backup {
     const val MAX_DAYS_PER_JOB = 20000
     const val MAX_CHARS = 20_000_000
     const val MAX_NAME = 40
+    /** Longest note a day can hold. Longer notes are rejected when a file is read. */
+    const val MAX_NOTE = 5000
 
     private val idPattern = Regex("^[A-Za-z0-9_-]{1,40}$")
 
@@ -146,6 +148,10 @@ object Backup {
      * file wins. A job that already exists keeps its local name, rate and tax; a job that is new
      * is added as it is in the file. Global settings and the active job are not touched.
      */
+    /** How many jobs there would be after a merge: the local ones plus the new ones from the file. */
+    fun mergedJobCount(localJobs: List<Job>, data: BackupData): Int =
+        localJobs.size + data.jobs.count { job -> localJobs.none { it.id == job.id } }
+
     fun merge(
         localJobs: List<Job>,
         localEntries: Map<String, Map<LocalDate, DayEntry>>,

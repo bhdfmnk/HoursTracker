@@ -267,6 +267,10 @@ class Strings(val uk: Boolean) {
     )
     val replaceAll = p("Replace all", "Замінити все")
     val merge = p("Merge", "Об'єднати")
+    val mergeTooManyJobs = p(
+        "Merge is not possible: there would be more than ${Backup.MAX_JOBS} jobs.",
+        "Об'єднати не можна: робіт стане більше ніж ${Backup.MAX_JOBS}."
+    )
     val restored = p("Backup restored", "Копію відновлено")
     val backupFailed = p("Could not read the file", "Не вдалося прочитати файл")
 

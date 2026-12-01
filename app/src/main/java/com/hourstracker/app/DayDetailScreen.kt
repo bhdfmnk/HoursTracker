@@ -200,7 +200,8 @@ fun DayDetailScreen(vm: TrackerViewModel, date: LocalDate, onBack: () -> Unit) {
         GroupCard {
             OutlinedTextField(
                 value = entry.note,
-                onValueChange = { text -> vm.update(date) { e -> e.copy(note = text) } },
+                // Capped so the day can always be read back (see entryFromJson).
+                onValueChange = { text -> vm.update(date) { e -> e.copy(note = text.take(Backup.MAX_NOTE)) } },
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 160.dp)

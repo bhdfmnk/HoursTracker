@@ -4,8 +4,24 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+// A fixed signing key, so every new APK installs over the previous one and the data stays.
+// The CI workflow restores it from the repository secrets and passes the path and password in
+// through environment variables. Without them the build falls back to a throwaway debug key.
+val signingKeystore = System.getenv("SIGNING_KEYSTORE_FILE")?.let { file(it) }?.takeIf { it.exists() }
+
 android {
     namespace = "com.hourstracker.app"
+
+    signingConfigs {
+        if (signingKeystore != null) {
+            create("fixed") {
+                storeFile = signingKeystore
+                storePassword = System.getenv("SIGNING_PASSWORD")
+                keyAlias = System.getenv("SIGNING_KEY_ALIAS") ?: "hourstracker"
+                keyPassword = System.getenv("SIGNING_PASSWORD")
+            }
+        }
+    }
     compileSdk = 35
 
     defaultConfig {
@@ -17,6 +33,9 @@ android {
     }
 
     buildTypes {
+        debug {
+            if (signingKeystore != null) signingConfig = signingConfigs.getByName("fixed")
+        }
         release {
             isMinifyEnabled = false
         }

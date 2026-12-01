@@ -35,7 +35,7 @@ fun entryFromJson(date: LocalDate, o: JSONObject): DayEntry? {
         if (brk < 0 || brk > 1440) return null
         if (mult != null && !(mult > 0.0 && mult <= 10.0)) return null
         val note = o.optString("n", "")
-        if (note.length > 5000) return null
+        if (note.length > Backup.MAX_NOTE) return null
         DayEntry(
             date = date,
             startMin = start,

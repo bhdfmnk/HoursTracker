@@ -281,6 +281,11 @@ fun SettingsScreen(vm: TrackerViewModel) {
                     Text(s.restoreInfo(restore.jobs.size, restore.dayCount), fontWeight = FontWeight.Medium)
                     Spacer(Modifier.height(8.dp))
                     Text(s.restoreChoose, color = scheme.onSurfaceVariant, fontSize = 14.sp)
+                    val canMerge = Backup.mergedJobCount(vm.jobs, restore) <= Backup.MAX_JOBS
+                    if (!canMerge) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(s.mergeTooManyJobs, color = scheme.error, fontSize = 14.sp)
+                    }
                     Spacer(Modifier.height(16.dp))
                     Button(
                         onClick = {
@@ -288,6 +293,7 @@ fun SettingsScreen(vm: TrackerViewModel) {
                             pendingRestore = null
                             Toast.makeText(context, s.restored, Toast.LENGTH_SHORT).show()
                         },
+                        enabled = canMerge,
                         modifier = Modifier.fillMaxWidth()
                     ) { Text(s.merge) }
                     OutlinedButton(
